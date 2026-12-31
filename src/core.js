@@ -177,7 +177,7 @@ export function lock(dir) {
   return () => fs.rmSync(path, { force: true })
 }
 
-export function runner(log, environment = {}) {
+export function runner(log, environment = {}, report = console.log) {
   const base = {
     ...process.env,
     CI: '1',
@@ -193,7 +193,7 @@ export function runner(log, environment = {}) {
     new Promise((ok, fail) => {
       const sensitive = [...secrets, env.MS_STORE, env.MS_KEY].filter(Boolean)
       const scrub = (s) => sensitive.reduce((line, v) => line.replaceAll(v, '[redacted]'), s)
-      console.log('  • ' + label)
+      report('  • ' + label)
       if (log) fs.appendFileSync(log, '\n# ' + label + '\n')
       const child = spawn(cmd, args, {
         cwd,
@@ -203,9 +203,7 @@ export function runner(log, environment = {}) {
       const start = Date.now()
       const progress = setInterval(
         () =>
-          console.log(
-            '    ' + label + ' · ' + Math.floor((Date.now() - start) / 1000) + 's elapsed',
-          ),
+          report('    ' + label + ' · ' + Math.floor((Date.now() - start) / 1000) + 's elapsed'),
         30000,
       )
       progress.unref()

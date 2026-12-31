@@ -1,14 +1,25 @@
 # MiniShip
 
-Build React Native and Expo apps on a Mac, sign Android bundles and APKs or export iOS archives, then upload a specific build to Google Play or App Store Connect. MiniShip runs Xcode, CocoaPods, the app's Gradle wrapper and the project-local Expo CLI. It needs no EAS account, build worker or daemon.
+Build and sign React Native and Expo apps on your Mac. Launch a preview on a simulator or emulator, then build a signed release for App Store Connect or Google Play.
+
+[Quick start](#try-a-local-build) · [Agent skill](#use-with-coding-agents) · [Migrate from EAS](#migrate-a-project) · [Submit a build](#build-and-submit) · [MIT license](LICENSE)
+
+| Target | Local preview | Distribution |
+| --- | --- | --- |
+| iOS | Simulator app ZIP | Xcode archive and signed IPA |
+| Android | APK signed with a disposable key | APK or signed Android App Bundle |
+
+MiniShip runs Xcode, CocoaPods, the app's Gradle wrapper and the project-local Expo CLI. Builds work without an EAS account. MiniShip can read common settings from an existing `eas.json`. Each build runs in a temporary copy of your app.
 
 ## Try a local build
 
 Use Node 22.13+ and npm. Install Xcode with the iOS SDK, CocoaPods, a JDK compatible with your Gradle wrapper, Android SDK build tools, platform tools and the SDK/NDK versions your app requests. Set `ANDROID_HOME` or use the standard macOS SDK location. Keep `adb` on your PATH for emulator checks.
 
-From this checkout, run the following once.
+Install from a source checkout.
 
 ```sh
+git clone https://github.com/priyankark/miniship.git
+cd miniship
 npm ci
 npm test
 npm link
@@ -24,6 +35,8 @@ miniship build ios --preview
 miniship list
 ```
 
+If your app has no production profile, pass an existing profile name with `--profile NAME` to both plan and build.
+
 The previews are Release builds. Android produces an APK with a disposable key. iOS produces a ZIP containing a simulator app for the Mac's architecture. Preview uses the selected profile's environment, including production values when production is selected. Pick a staging profile with `--profile preview` if the app should contact staging services. The `--preview` flag and a profile named `preview` are independent.
 
 To test startup, use a clean booted iOS simulator or an Android emulator listed by `adb devices`.
@@ -34,6 +47,28 @@ miniship smoke ANDROID_BUILD_ID --serial emulator-5554
 ```
 
 The check refuses to replace an installed app. It installs the artifact, launches it, checks the process after eight seconds and removes the temporary install. It exercises startup only. Use a test account for functional testing. On iOS 27 SDK builds, check [Apple's scene migration guide](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle) if the app closes immediately.
+
+## Use with coding agents
+
+The [MiniShip agent skill](skills/miniship/SKILL.md) covers setup, EAS migration, build selection, launch checks, signing and submission. Install the CLI first. From the MiniShip checkout, link the skill for Codex and start a new session.
+
+```sh
+skills_dir="${CODEX_HOME:-$HOME/.codex}/skills"
+mkdir -p "$skills_dir"
+ln -s "$PWD/skills/miniship" "$skills_dir/miniship"
+```
+
+Try asking your agent to `Use $miniship to build local iOS and Android previews, verify startup and report the artifact paths. Do not upload anything.` Other agents that support folder-based skills can load the entire `skills/miniship` directory.
+
+### Machine-readable output
+
+```sh
+miniship plan all --preview --json
+miniship build android --preview --json
+miniship list --json
+```
+
+Successful JSON commands write one array to stdout. Build progress goes to stderr. Check the exit status before using the output. A build record includes the build ID, platform, profile, app ID, version number, format, artifact path, SHA-256 and log path. Plan output includes environment variable names only. If a build fails, query `list --json` for the failed run and log location.
 
 ## Migrate a project
 
@@ -102,7 +137,7 @@ MiniShip records a receipt before the first upload attempt. If the request fails
 
 - `build all` runs iOS then Android. Use separate builds for different build numbers. Profiles support `extends`, `env`, platform overrides, internal distribution, simulator builds, Android APK or app-bundle, iOS scheme and integer build increments. A project without `eas.json` gets an implicit production profile.
 - Existing native directories take precedence, including ignored files. Use `--prebuild` to regenerate a platform inside the working copy. Missing native directories trigger Expo prebuild automatically. `--install` reinstalls dependencies from the lockfile. Otherwise MiniShip copies local dependencies when available.
-- Build inputs include local uncommitted files and app dotenv files. The workspace is a temporary copy, not a sandbox. Run trusted projects only. Dependency downloads and project scripts can access the network. Existing update or analytics integrations remain in your app.
+- Build inputs include local uncommitted files and app dotenv files. Build processes have the permissions of your local user. Run trusted projects only. Dependency downloads and project scripts can access the network. Existing update or analytics integrations remain in your app.
 - Supported targets are standalone apps with one Android `:app` Release variant or one iOS workspace/project and one exported app. Custom flavors, monorepo layouts with dependencies outside the app, complex extension versioning, EAS development clients, hosted secrets, OTA publishing, channels, remote version sync, custom workflows and EAS Submit settings are outside this version. Image and Node pins in EAS profiles do not provision local tools.
 - `miniship list` prints the history directory. Each run keeps its log, manifest, artifact, and when applicable mapping file or Xcode archive. Logs may contain private data from build tools. Review them before sharing. Delete old run directories when no longer needed, preserving submission receipts and symbol files you need.
 - State defaults to `~/.local/share/miniship/apps/<checkout-name>-<path-hash>`. Set `MINISHIP_HOME` outside the project to change it. Moving a checkout changes its namespace. Version counters are local to one checkout. Coordinate numbers across machines. If interrupted, check the PID reported by the lock before removing a stale `busy` file and abandoned `work` directory.
@@ -110,3 +145,7 @@ MiniShip records a receipt before the first upload attempt. If the request fails
 ## Development and validation
 
 Run `npm run check` on macOS with Node, a JDK, zip, unzip and rsync. Tests include real JDK signing on a synthetic archive, a stub Apple uploader, and simulated Play success and failure paths. No store credentials are needed. For a release candidate, run both preview builds and startup checks, validate app IDs and versions, then test real uploads in a dedicated store test app. Keep private artifacts out of issues and pull requests.
+
+## License
+
+MiniShip is available under the [MIT License](LICENSE).

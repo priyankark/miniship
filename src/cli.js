@@ -30,6 +30,7 @@ const help =
     '  --track internal|alpha|beta|production   Play track (default internal)',
     '  --production                        Also required for Play production',
     '  --draft                             Save a draft release on Play',
+    'Use --json with plan, build, or list for machine-readable results.',
     'Use --project DIR to select an app from anywhere.',
   ].join('\n')
 
@@ -133,6 +134,26 @@ function init(p) {
   fs.closeSync(fs.openSync(join(p.dir, 'build.env'), 'a', 0o600))
   console.log('Private config:', p.config, '\nLocal build variables:', join(p.dir, 'build.env'))
 }
+function buildRecord(p, id) {
+  const dir = join(p.runs, id)
+  const b = optional(join(dir, 'build.json'))
+  if (!b.id) return
+  return {
+    id,
+    platform: b.platform,
+    profile: b.profile,
+    status: b.status,
+    format: b.format,
+    store: b.store,
+    appId: b.appId ?? null,
+    number: b.number ?? null,
+    sha256: b.sha256 ?? null,
+    artifact: b.artifact ? join(dir, b.artifact) : null,
+    log: join(dir, 'build.log'),
+    smokePassedAt: optional(join(dir, 'smoke.json')).passedAt ?? null,
+    submission: optional(join(dir, 'submission.json')).result ?? null,
+  }
+}
 async function main() {
   const flag = { type: 'boolean' },
     str = { type: 'string' }
@@ -143,6 +164,7 @@ async function main() {
     allowPositionals: true,
     options: {
       serial: str,
+      json: flag,
       help: { ...flag, short: 'h' },
       project: str,
       profile: str,
@@ -162,10 +184,10 @@ async function main() {
   const valid = {
     doctor: [],
     init: [],
-    list: [],
+    list: ['json'],
     smoke: ['serial'],
-    plan: ['profile', 'preview', 'number', 'prebuild'],
-    build: ['preview', 'profile', 'number', 'install', 'prebuild', 'allow-provisioning'],
+    plan: ['json', 'profile', 'preview', 'number', 'prebuild'],
+    build: ['json', 'preview', 'profile', 'number', 'install', 'prebuild', 'allow-provisioning'],
     submit: ['confirm', 'track', 'production', 'draft'],
     keygen: ['new-app'],
   }
@@ -182,30 +204,46 @@ async function main() {
   const p = project(root)
   if (cmd === 'init') return init(p)
   if (cmd === 'list') {
+    const ids = fs.existsSync(p.runs) ? fs.readdirSync(p.runs).sort().reverse() : []
+    const builds = ids.map((id) => buildRecord(p, id)).filter(Boolean)
+    if (o.json) return console.log(JSON.stringify(builds))
     console.log(p.runs)
-    if (fs.existsSync(p.runs))
-      for (const id of fs.readdirSync(p.runs).sort().reverse()) {
-        const b = optional(join(p.runs, id, 'build.json'))
-        if (b.id)
-          console.log(
-            id,
-            b.status,
-            b.profile,
-            b.format,
-            b.appId || '',
-            b.number || '',
-            optional(join(p.runs, id, 'submission.json')).result || '',
-          )
-      }
+    for (const b of builds)
+      console.log(
+        b.id,
+        b.status,
+        b.profile,
+        b.format,
+        b.appId || '',
+        b.number || '',
+        b.smokePassedAt ? 'launched' : '',
+        b.submission || '',
+      )
     return
   }
   if (cmd === 'plan') {
+    const plans = []
     assert(arg, 'Specify ios, android or all.')
     for (const platform of arg === 'all' ? ['ios', 'android'] : [arg]) {
       const spec = plan(p, platform, o)
       const prior = optional(join(p.dir, platform + '-number.json')).number
       const number = o.number ?? (spec.auto ? (prior ? prior + 1 : 'seed with --number') : 'native')
       const native = !o.prebuild && fs.existsSync(join(p.root, platform))
+      if (o.json) {
+        plans.push({
+          platform,
+          profile: spec.name,
+          format: spec.format,
+          appId: spec.expected ?? null,
+          store: spec.store,
+          prebuild: !native,
+          autoIncrement: spec.auto,
+          needsNumber: !o.number && spec.auto && !prior,
+          number: o.number ?? (spec.auto && prior ? String(prior + 1) : null),
+          environmentKeys: Object.keys(spec.env).sort(),
+        })
+        continue
+      }
       console.log(platform, '·', spec.name, '·', spec.format, '·', spec.expected || 'ID from build')
       console.log(
         ' ',
@@ -218,11 +256,17 @@ async function main() {
       if (spec.format === 'ipa') console.log('  Xcode export', spec.method)
       console.log('  Profile and private variables:', Object.keys(spec.env).join(', ') || 'none')
     }
+    if (o.json) console.log(JSON.stringify(plans))
     return
   }
   if (cmd === 'build') {
     assert(arg, 'Specify ios, android or all.')
-    for (const platform of arg === 'all' ? ['ios', 'android'] : [arg]) await build(p, platform, o)
+    const results = []
+    for (const platform of arg === 'all' ? ['ios', 'android'] : [arg]) {
+      const id = await build(p, platform, o)
+      if (o.json) results.push(buildRecord(p, id))
+    }
+    if (o.json) console.log(JSON.stringify(results))
     return
   }
   const unlock = lock(p.dir)

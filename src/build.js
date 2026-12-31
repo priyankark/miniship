@@ -32,9 +32,10 @@ export async function build(p, platform, options) {
   try {
     mkdir(work)
     const log = join(out, 'build.log')
-    const run = runner(log, spec.env)
+    const report = options.json ? console.error : console.log
+    const run = runner(log, spec.env, report)
     save(record, { ...meta, status: 'running' })
-    console.log(id, '·', name, '·', format, '\nLog:', log)
+    report(id, '·', name, '·', format, '\nLog:', log)
     let key
     if (platform === 'android') {
       sdkTools()
@@ -73,8 +74,8 @@ export async function build(p, platform, options) {
     const file = join(out, data.artifact)
     const sha256 = await digest(file)
     save(record, { ...meta, ...data, status: 'built', sha256, finished: new Date().toISOString() })
-    console.log('Built', data.appId, '#' + data.number, '\n' + file + '\nSHA-256', sha256)
-    if (store) console.log('Preview upload with miniship submit ' + id)
+    report('Built', data.appId, '#' + data.number, '\n' + file + '\nSHA-256', sha256)
+    if (store) report('Preview upload with miniship submit ' + id)
     return id
   } catch (e) {
     if (fs.existsSync(work))

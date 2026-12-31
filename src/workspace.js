@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export async function workspace({ root, work, platform, install, prebuild, run, pkg }) {
@@ -34,6 +34,17 @@ export async function workspace({ root, work, platform, install, prebuild, run, 
     '/.next',
     platform === 'ios' ? '/android' : '/ios',
   ]
+  // Custom Xcode DerivedData folders can hold gigabytes of stale native output.
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[a-z0-9_ .-]+$/i.test(entry.name)) continue
+    const dir = join(root, entry.name)
+    if (
+      existsSync(join(dir, 'Build/Intermediates.noindex')) &&
+      existsSync(join(dir, 'info.plist'))
+    ) {
+      skip.push('/' + entry.name)
+    }
+  }
   if (prebuild) skip.push('/' + platform)
   await run('rsync', [
     '-a',

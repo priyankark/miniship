@@ -1,0 +1,4 @@
+interface:
+  display_name: "MiniShip"
+  short_description: "Build, test, and sign local React Native releases"
+  default_prompt: "Use $miniship to build this app locally for iOS and Android and verify startup without uploading it."

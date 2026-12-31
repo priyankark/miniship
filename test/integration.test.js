@@ -168,3 +168,83 @@ test('signing passwords do not appear in the log or failure summary', async (t) 
   )
   assert(!fs.readFileSync(log, 'utf8').includes(password))
 })
+
+test('agents can read plans and build history without parsing logs or exposing values', (t) => {
+  const { root, app, cli } = fixture(t)
+  save(join(root, 'eas.json'), {
+    build: { production: { autoIncrement: true, env: { URL: 'private-test-value' } } },
+  })
+  const plans = JSON.parse(cli('plan', 'all', '--json'))
+  assert.deepEqual(
+    plans.map((x) => x.format),
+    ['ipa', 'aab'],
+  )
+  assert(plans.every((x) => x.needsNumber))
+  assert(!JSON.stringify(plans).includes('private-test-value'))
+  assert.deepEqual(plans[0].environmentKeys, ['URL'])
+  assert.deepEqual(JSON.parse(cli('list', '--json')), [])
+  const dir = mkdir(join(app, 'runs', 'abc'))
+  save(join(dir, 'build.json'), {
+    id: 'abc',
+    format: 'apk',
+    status: 'built',
+    artifact: 'sample.apk',
+    sha256: 'test',
+  })
+  save(join(dir, 'smoke.json'), { passedAt: '2026-01-01' })
+  const [entry] = JSON.parse(cli('list', '--json'))
+  assert.equal(entry.artifact, join(dir, 'sample.apk'))
+  assert.equal(entry.smokePassedAt, '2026-01-01')
+  assert.equal(entry.submission, null)
+  assert.throws(() => cli('submit', 'abc', '--json'))
+})
+
+test('skip Xcode DerivedData in the app root while preserving source directories', async (t) => {
+  const { root, dir } = fixture(t)
+  const { workspace } = await import('../src/workspace.js')
+  const work = mkdir(join(dir, 'work'))
+  mkdir(join(root, 'node_modules'))
+  mkdir(join(root, 'android'))
+  const derived = mkdir(join(root, 'build-device'))
+  mkdir(join(derived, 'Build', 'Intermediates.noindex'))
+  fs.writeFileSync(join(derived, 'info.plist'), 'generated')
+  mkdir(join(root, 'build-helpers'))
+  fs.writeFileSync(join(root, 'build-helpers', 'source.js'), 'source')
+  await workspace({ root, work, platform: 'android', run: runner() })
+  assert(!fs.existsSync(join(work, 'source', 'build-device')))
+  assert(fs.existsSync(join(work, 'source', 'build-helpers', 'source.js')))
+  assert(fs.existsSync(join(derived, 'info.plist')))
+})
+
+test(
+  'build --json writes only the resulting artifact records to stdout',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { root, dir, env, cli } = fixture(t)
+    mkdir(join(root, 'node_modules'))
+    mkdir(join(root, 'ios', 'Example.xcodeproj'))
+    fs.writeFileSync(
+      join(dir, 'xcodebuild'),
+      [
+        '#!/bin/sh',
+        'set -eu',
+        'while [ "$1" != "-derivedDataPath" ]; do shift; done',
+        'app="$2/Build/Products/Release-iphonesimulator/Example.app"',
+        'mkdir -p "$app"',
+        'plutil -create xml1 "$app/Info.plist"',
+        'plutil -insert CFBundleIdentifier -string com.example.demo "$app/Info.plist"',
+        'plutil -insert CFBundleVersion -string 7 "$app/Info.plist"',
+      ].join('\n'),
+      { mode: 0o700 },
+    )
+    env.PATH = dir + ':' + env.PATH
+    const results = JSON.parse(cli('build', 'ios', '--preview', '--json'))
+    assert.equal(results.length, 1)
+    const [built] = results
+    assert.equal(built.status, 'built')
+    assert.equal(built.appId, 'com.example.demo')
+    assert.equal(built.store, false)
+    assert.equal(built.sha256, await digest(built.artifact))
+    assert.deepEqual(JSON.parse(cli('list', '--json')), results)
+  },
+)
