@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+.env*
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+*.ipa
+*.apk
+*.aab
+*.tgz
+*.log
+credentials.json
+service-account*.json
+coverage/

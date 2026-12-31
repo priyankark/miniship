@@ -1,0 +1,28 @@
+{
+  "name": "miniship",
+  "version": "0.1.0",
+  "description": "Local iOS and Android builds and store uploads for React Native and Expo",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "miniship": "src/cli.js"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "check": "prettier --check src/*.js test/*.js && node --check src/cli.js && node --test",
+    "format": "prettier --write src/*.js test/*.js"
+  },
+  "private": true,
+  "dependencies": {
+    "@googleapis/androidpublisher": "42.5.0"
+  },
+  "devDependencies": {
+    "prettier": "3.10.3"
+  }
+}

@@ -1,0 +1,112 @@
+# MiniShip
+
+Build React Native and Expo apps on a Mac, sign Android bundles and APKs or export iOS archives, then upload a specific build to Google Play or App Store Connect. MiniShip runs Xcode, CocoaPods, the app's Gradle wrapper and the project-local Expo CLI. It needs no EAS account, build worker or daemon.
+
+## Try a local build
+
+Use Node 22.13+ and npm. Install Xcode with the iOS SDK, CocoaPods, a JDK compatible with your Gradle wrapper, Android SDK build tools, platform tools and the SDK/NDK versions your app requests. Set `ANDROID_HOME` or use the standard macOS SDK location. Keep `adb` on your PATH for emulator checks.
+
+From this checkout, run the following once.
+
+```sh
+npm ci
+npm test
+npm link
+```
+
+Then run these commands in a standalone app with installed dependencies or a lockfile. Every command also accepts `--project /path/to/app`.
+
+```sh
+miniship doctor
+miniship plan all --preview
+miniship build android --preview
+miniship build ios --preview
+miniship list
+```
+
+The previews are Release builds. Android produces an APK with a disposable key. iOS produces a ZIP containing a simulator app for the Mac's architecture. Preview uses the selected profile's environment, including production values when production is selected. Pick a staging profile with `--profile preview` if the app should contact staging services. The `--preview` flag and a profile named `preview` are independent.
+
+To test startup, use a clean booted iOS simulator or an Android emulator listed by `adb devices`.
+
+```sh
+miniship smoke IOS_BUILD_ID
+miniship smoke ANDROID_BUILD_ID --serial emulator-5554
+```
+
+The check refuses to replace an installed app. It installs the artifact, launches it, checks the process after eight seconds and removes the temporary install. It exercises startup only. Use a test account for functional testing. On iOS 27 SDK builds, check [Apple's scene migration guide](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle) if the app closes immediately.
+
+## Migrate a project
+
+1. Run `miniship init` in the app. It prints the private per-checkout directory and preserves existing settings. Set the expected bundle ID and Android package in `config.json`. Static Expo identifiers are filled in automatically.
+2. Copy required build variables into the private `build.env` file. Variables in that file override profile and platform values. Keep store credentials out of this file. Values prefixed `EXPO_PUBLIC_` can be read from the app.
+3. Check `miniship plan all --profile production`. Use the next unused build number above any EAS or store builds on each platform. The first auto-increment build requires `--number N`. Later builds reserve the next integer locally. A failed build can consume a number. The source version files stay unchanged.
+4. Sign with the app's existing credentials. Submit to an internal track or TestFlight and verify the installed update before retiring the old pipeline.
+
+### Android
+
+For an existing Play app, keep the original **upload key**. If EAS manages it, use `eas credentials -p android` in your app to download the existing credentials as described in [Expo's local credentials guide](https://docs.expo.dev/app-signing/local-credentials/). Move the exported files outside source control. Set `android.credentialsFile` to that private `credentials.json`. Relative keystore paths resolve from its directory. Do not commit the file or share its passwords.
+
+Alternatively, set `android.keystore` and `android.alias`. Supply `MINISHIP_STORE_PASSWORD` from a secret manager or a hidden shell prompt. Set `MINISHIP_KEY_PASSWORD` only when the key has a different password. Optionally pin `android.sha256` to the upload certificate fingerprint from Play Console.
+
+For a **new app only**, use the default path and alias, set a strong password and run `miniship keygen --new-app`. Back up the resulting PKCS#12 file and password separately. MiniShip refuses to replace an existing key.
+
+For Play uploads, configure `android.serviceAccount` with the path to a Google Play service account JSON file that has access to this app and track. Complete Play Console onboarding and the initial upload if required.
+
+### iOS
+
+Set `ios.teamId` and optionally `ios.scheme`. Configure automatic signing for the target in Xcode. Have the appropriate development and distribution signing identities with private keys and provisioning profiles available. If moving existing Apple credentials from EAS, import the certificate and private key into Keychain and install the corresponding profiles. MiniShip does not import certificates or modify your login keychain.
+
+By default, Xcode uses local signing resources. Adding `--allow-provisioning` lets Xcode use the signed-in account to manage signing resources with Apple. The archive export always uses a local destination. For uploads, provide the team App Store Connect API key's `ios.keyId`, `ios.issuerId` and `ios.keyPath` pointing to the private .p8 file. Xcode's `altool` handles the upload.
+
+Paths in the private config may be absolute or relative to the config directory. Use absolute paths instead of `~`. A minimal example follows.
+
+```json
+{
+  "ios": {
+    "appId": "com.example.app",
+    "teamId": "ABCDE12345",
+    "scheme": "Example",
+    "keyId": "KEYID12345",
+    "issuerId": "your-issuer-id",
+    "keyPath": "AuthKey.p8"
+  },
+  "android": {
+    "appId": "com.example.app",
+    "credentialsFile": "private/credentials.json",
+    "serviceAccount": "play.json"
+  }
+}
+```
+
+## Build and submit
+
+```sh
+miniship build ios --profile production --number 74
+miniship build android --profile production --number 156
+miniship list
+miniship submit BUILD_ID
+```
+
+The last command verifies the recorded SHA-256, prints the destination and exits offline. Use the actual build ID and exact application ID to upload.
+
+```sh
+miniship submit IOS_BUILD_ID --confirm com.example.app
+miniship submit ANDROID_BUILD_ID --track internal --confirm com.example.app
+```
+
+Apple uploads enter [App Store Connect](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/) for processing. Assign testers and submit for review there. Play defaults to a completed internal release. Use `--draft` for a draft or `--track alpha`, `--track beta`, or `--track production --production` to change destination. A completed production track release can go live after review. The Play edit verifies the bundle checksum and version, refuses draft or staged conflicts, validates the edit and [stops if another review is in progress](https://developers.google.com/android-publisher/api-ref/rest/v3/edits/commit). Check for other pending console changes before submitting.
+
+MiniShip records a receipt before the first upload attempt. If the request fails or times out, check the store before retrying. Only after verifying the upload did not succeed, move `submission.json` out of the build directory to permit another attempt. Use Play Console to promote an already uploaded version.
+
+## Build behavior and limits
+
+- `build all` runs iOS then Android. Use separate builds for different build numbers. Profiles support `extends`, `env`, platform overrides, internal distribution, simulator builds, Android APK or app-bundle, iOS scheme and integer build increments. A project without `eas.json` gets an implicit production profile.
+- Existing native directories take precedence, including ignored files. Use `--prebuild` to regenerate a platform inside the working copy. Missing native directories trigger Expo prebuild automatically. `--install` reinstalls dependencies from the lockfile. Otherwise MiniShip copies local dependencies when available.
+- Build inputs include local uncommitted files and app dotenv files. The workspace is a temporary copy, not a sandbox. Run trusted projects only. Dependency downloads and project scripts can access the network. Existing update or analytics integrations remain in your app.
+- Supported targets are standalone apps with one Android `:app` Release variant or one iOS workspace/project and one exported app. Custom flavors, monorepo layouts with dependencies outside the app, complex extension versioning, EAS development clients, hosted secrets, OTA publishing, channels, remote version sync, custom workflows and EAS Submit settings are outside this version. Image and Node pins in EAS profiles do not provision local tools.
+- `miniship list` prints the history directory. Each run keeps its log, manifest, artifact, and when applicable mapping file or Xcode archive. Logs may contain private data from build tools. Review them before sharing. Delete old run directories when no longer needed, preserving submission receipts and symbol files you need.
+- State defaults to `~/.local/share/miniship/apps/<checkout-name>-<path-hash>`. Set `MINISHIP_HOME` outside the project to change it. Moving a checkout changes its namespace. Version counters are local to one checkout. Coordinate numbers across machines. If interrupted, check the PID reported by the lock before removing a stale `busy` file and abandoned `work` directory.
+
+## Development and validation
+
+Run `npm run check` on macOS with Node, a JDK, zip, unzip and rsync. Tests include real JDK signing on a synthetic archive, a stub Apple uploader, and simulated Play success and failure paths. No store credentials are needed. For a release candidate, run both preview builds and startup checks, validate app IDs and versions, then test real uploads in a dedicated store test app. Keep private artifacts out of issues and pull requests.

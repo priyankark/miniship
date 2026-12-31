@@ -1,0 +1,17 @@
+// Run only on the app module. Never inherit a template's debug signature for a release.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                android.buildTypes.getByName('release').signingConfig = null
+                if (android.defaultConfig.signingConfig) android.defaultConfig.signingConfig = null
+                android.productFlavors.each { if (it.signingConfig) it.signingConfig = null }
+                def number = System.getenv('MINISHIP_BUILD_NUMBER')
+                if (number) {
+                    android.defaultConfig.versionCode = number.toInteger()
+                    android.productFlavors.each { it.versionCode = number.toInteger() }
+                }
+            }
+        }
+    }
+}
