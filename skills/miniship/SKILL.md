@@ -23,6 +23,12 @@ miniship list --json
 
 Plan, build and list return arrays on stdout with `--json`. Check the exit code. On success, use the exact returned `id`, `appId`, `format`, `artifact` and `sha256`. On failure, consult `miniship list --json` for the per-run `log`. A failed second platform can leave a successful first build. Redact private values before sharing errors. If the CLI reports a lock, check the owning process before attempting recovery.
 
+## Validate a journey
+
+- Inspect `miniship journeys --json` before executing a trusted app's checks. When adding coverage, use `miniship journeys --init` only for a new file. Give each journey a unique ID, user goal and steps. Prefer `see` and `tap` with visible text, then `capture`. Use a `check` argument array for project validators. Treat commands and build profiles as code.
+- Run `miniship check ID --platform ios --json` with a clean booted simulator and AXe 2.4+ for taps. For Android use `--platform android --serial SERIAL`. Omit ID for all journeys. Check the exit code and `status`. Read the exact failed step and inspect its image in the private report before editing. Use `--build PREVIEW_ID` only when reusing the binary is intentional. Rebuild after code changes.
+- Review before accepting baseline changes. Never accept changes merely to turn a failing run green. For a local practice release use `miniship ship android --rehearse --serial SERIAL --json`. It produces a disposable-key AAB which cannot be submitted. A real `ship` tests a fresh preview, signs locally and stops before upload. Apply the submission rules below.
+
 ## Verify startup
 
 Use `miniship smoke BUILD_ID` for an iOS simulator ZIP with one booted iOS simulator. For an APK, select the intended emulator from `adb devices` and use `miniship smoke BUILD_ID --serial emulator-5554` with its actual serial. The check temporarily installs and launches the artifact, checks that it survives eight seconds, then removes it. If the app is already installed, use a fresh simulator or emulator to preserve user data. A pass confirms startup only.

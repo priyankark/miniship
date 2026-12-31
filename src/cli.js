@@ -6,12 +6,24 @@ import { project, plan, assert, inspect, lock, mkdir, optional, runner } from '.
 import { build } from './build.js'
 import { generateKey, sdkTools, keySettings } from './android.js'
 import { smoke } from './smoke.js'
+import * as flows from './journeys.js'
+import { terminal, openReview } from './report.js'
 import { submit } from './submit.js'
 
 process.umask(0o077)
 const help =
   'MiniShip · local React Native releases\n\n' +
   [
+    'miniship                              Interactive journey runner (TTY)',
+    'miniship journeys [--init]            Read player goals or create a starter journey',
+    'miniship check [NAME]                 Test all journeys or one ID on a fresh preview',
+    '  --platform ios|android              Default ios, inferred with --build ID',
+    '  --build ID                          Reuse a specific local preview for iteration',
+    '  --serial DEVICE                     Simulator UDID or Android emulator serial',
+    'miniship review [RUN]                 Open the local report (or --json)',
+    'miniship accept RUN                   Use reviewed screenshots as local baselines',
+    'miniship ship ios|android             Test, build and sign locally, then stop before upload',
+    '  --rehearse                          Android only · sign a non-uploadable test AAB',
     'miniship doctor                       Check local tools and signing setup',
     'miniship init                         Create private config outside the app',
     'miniship plan ios|android|all         Preview profile settings without building',
@@ -31,7 +43,7 @@ const help =
     '  --track internal|alpha|beta|production   Play track (default internal)',
     '  --production                        Also required for Play production',
     '  --draft                             Save a draft release on Play',
-    'Use --json with plan, build, or list for machine-readable results.',
+    'Use --json with journeys, check, review, ship, plan, build or list.',
     'Use --project DIR to select an app from anywhere.',
   ].join('\n')
 
@@ -68,6 +80,9 @@ function doctor(p) {
   } catch (e) {
     check(e.message)
   }
+  console.log(
+    inspect('which', ['axe']) ? '✓ AXe for iOS taps' : '– Optional AXe missing for iOS taps',
+  )
   const ids = inspect('security', ['find-identity', '-v', '-p', 'codesigning']) || ''
   console.log(
     /Apple Distribution:|iPhone Distribution:/.test(ids)
@@ -146,6 +161,7 @@ function buildRecord(p, id) {
     status: b.status,
     format: b.format,
     store: b.store,
+    rehearsal: !!b.rehearsal,
     appId: b.appId ?? null,
     version: b.version ?? null,
     number: b.number ?? null,
@@ -166,6 +182,10 @@ async function main() {
     allowPositionals: true,
     options: {
       serial: str,
+      platform: str,
+      build: str,
+      init: flag,
+      rehearse: flag,
       json: flag,
       help: { ...flag, short: 'h' },
       project: str,
@@ -183,8 +203,23 @@ async function main() {
       draft: flag,
     },
   })
-  if (!cmd || o.help || cmd === 'help') return console.log(help)
+  const interactive = !cmd && process.stdin.isTTY && process.stdout.isTTY && !o.json && !o.help
+  if ((!cmd && !interactive) || o.help || cmd === 'help') return console.log(help)
   const valid = {
+    terminal: ['profile', 'serial', 'platform'],
+    journeys: ['json', 'init'],
+    check: ['profile', 'serial', 'build', 'platform', 'json'],
+    review: ['json'],
+    accept: [],
+    ship: [
+      'rehearse',
+      'serial',
+      'profile',
+      'number',
+      'json',
+      'testflight-internal',
+      'allow-provisioning',
+    ],
     doctor: [],
     init: [],
     list: ['json'],
@@ -203,18 +238,42 @@ async function main() {
     submit: ['allow-provisioning', 'confirm', 'track', 'production', 'draft'],
     keygen: ['new-app'],
   }
-  assert(Object.hasOwn(valid, cmd), 'Unknown command. Run miniship --help.')
   assert(
-    !extra.length && (!arg || ['build', 'submit', 'plan', 'smoke'].includes(cmd)),
+    interactive || (cmd !== 'terminal' && Object.hasOwn(valid, cmd)),
+    'Unknown command. Run miniship --help.',
+  )
+  assert(
+    !extra.length &&
+      (!arg ||
+        ['build', 'submit', 'plan', 'smoke', 'check', 'review', 'accept', 'ship'].includes(cmd)),
     'Unexpected argument.',
   )
   for (const k of Object.keys(o))
-    assert(k === 'project' || valid[cmd].includes(k), 'Invalid flag for ' + cmd + ': --' + k)
+    assert(
+      k === 'project' || valid[cmd || 'terminal'].includes(k),
+      'Invalid flag for ' + cmd + ': --' + k,
+    )
   assert(!o['testflight-internal'] || arg === 'ios', '--testflight-internal requires ios.')
   const root = resolve(o.project || '.')
   if (cmd === 'doctor')
     return doctor(!o.project && !fs.existsSync(join(root, 'package.json')) ? null : project(root))
   const p = project(root)
+  if (interactive) return terminal(p, o, flows)
+  if (cmd === 'journeys') {
+    if (o.init) return flows.scaffold(p)
+    const c = flows.config(p)
+    return console.log(o.json ? JSON.stringify(c) : flows.outline(c))
+  }
+  if (cmd === 'review') {
+    const r = flows.review(p, arg)
+    return o.json ? console.log(JSON.stringify(r)) : openReview(p, r.id)
+  }
+  if (cmd === 'accept') return flows.accept(p, arg)
+  if (cmd === 'ship' || cmd === 'check') {
+    const result = await flows.runFlow(p, cmd, arg, o)
+    if (result.status !== 'passed') process.exitCode = 1
+    return
+  }
   if (cmd === 'init') return init(p)
   if (cmd === 'list') {
     const ids = fs.existsSync(p.runs) ? fs.readdirSync(p.runs).sort().reverse() : []

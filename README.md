@@ -1,8 +1,8 @@
 # MiniShip
 
-Build and sign React Native and Expo apps on your Mac. Launch a preview on a simulator or emulator, then build a signed release for App Store Connect or Google Play.
+Write down what a user should be able to do. MiniShip builds your React Native or Expo app, plays the journey on a simulator or emulator, and shows a screenshot report on your Mac. Edit the checks, retry an existing preview, or prepare a signed release for App Store Connect or Google Play.
 
-[Quick start](#try-a-local-build) · [Agent skill](#use-with-coding-agents) · [Migrate from EAS](#migrate-a-project) · [Submit a build](#build-and-submit) · [MIT license](LICENSE)
+[Quick start](#try-a-local-build) · [Journeys](#write-a-user-journey) · [Agent skill](#use-with-coding-agents) · [Migrate from EAS](#migrate-a-project) · [Submit a build](#build-and-submit) · [MIT license](LICENSE)
 
 | Target | Local preview | Distribution |
 | --- | --- | --- |
@@ -47,6 +47,66 @@ miniship smoke ANDROID_BUILD_ID --serial emulator-5554
 ```
 
 The check refuses to replace an installed app. It installs the artifact, launches it, checks the process after eight seconds and removes the temporary install. It exercises startup only. Use a test account for functional testing. On iOS 27 SDK builds, check [Apple's scene migration guide](https://developer.apple.com/documentation/technotes/tn3187-migrating-to-the-uikit-scene-based-life-cycle) if the app closes immediately.
+
+## Write a user journey
+
+Run `miniship` in a terminal inside the app. Give the journey a name and a goal. Enter one action per line, then type `done` to review before saving. Use `undo` to correct a step. The menu also lets you change devices, run one or all journeys, edit the file, inspect the report, retry and prepare a release.
+
+For a scriptable start, run `miniship journeys --init` and edit the starter in `miniship.json`. A game could use the following journey.
+
+```json
+{
+  "checks": [["npm", "test"]],
+  "journeys": [{
+    "id": "first-flight",
+    "title": "First flight",
+    "goal": "A new player can start a flight and try again after a miss.",
+    "steps": [
+      {"see": "Play"},
+      {"capture": "Opening screen", "maxChange": 8},
+      {"tap": "Play"},
+      {"see": "Each tap"},
+      {"tap": [0.5, 0.55]},
+      {"see": "Try again"},
+      {"capture": "Results"},
+      {"tap": "Try again"},
+      {"see": "Each tap"}
+    ]
+  }]
+}
+```
+
+Use macOS 14+ with Xcode. Boot a spare iOS simulator or Android emulator without a copy of the app installed. For simulator taps install [AXe](https://github.com/cameroncooke/AXe) 2.4+ and put `axe` on PATH. Android uses the SDK's adb. MiniShip reads the selected device's screenshots. No Mac desktop capture or automatic permission approval is needed. Avoid system prompts, purchases and real customer accounts. Use staging data.
+
+```sh
+miniship journeys
+miniship check first-flight --platform ios
+miniship check --platform android --serial emulator-5554 --json
+miniship review
+miniship accept RUN_ID
+miniship check first-flight --build PREVIEW_ID --serial emulator-5554
+```
+
+- Choose an Android serial from `adb devices`. For multiple booted iOS devices, pass the chosen simulator UDID as `--serial`. Each journey gets a temporary install, removed after the run.
+- `see` polls for visible text with Apple's on-device Vision OCR. `tap` prefers an exact label and rejects ambiguous matches. For canvas controls use fractional coordinates from the top left. The terminal accepts `tap 50% 55%`. `wait` takes milliseconds up to 30000.
+- `capture` saves a full-size device PNG. [Rusty Robot](https://github.com/priyankark/rusty-robot) makes a 360-pixel-wide preview for pixel comparison. The private HTML report links to the original, previous and difference images. Full-size captures are candidates for store artwork. Review sizing and privacy before sharing.
+- After reviewing a run, `accept RUN_ID` sets local baselines by platform, profile, journey ID and step position. Keep the same screen geometry. The first capture has no baseline. A later change above `maxChange` (percent of preview pixels) blocks shipping. Omit this field to report changes without blocking. Review moved steps before replacing images.
+- `checks` run once before building. A step such as `{"check":["node","tests/scorecard.mjs"]}` receives `MINISHIP_SCREENSHOT` (last full-size capture or empty), `MINISHIP_PLATFORM` and `MINISHIP_REVIEW` in its environment. Exit nonzero to fail. Commands run in the app directory with the selected environment and your account privileges. Review unfamiliar config first. Keep secrets out of arguments, output and screenshots.
+- Use `--build PREVIEW_ID` for quick test edits. It reruns your checks against the existing binary. After changing app code, omit it to rebuild. JSON results include `id` (review), `preview` (build), individual steps, paths and timing. `miniship review RUN_ID --json` retrieves the record.
+
+## Rehearse and ship
+
+```sh
+miniship ship android --serial emulator-5554 --rehearse
+miniship ship android --serial emulator-5554 --number 156
+miniship ship ios --testflight-internal --number 74
+```
+
+Pick one command. Rehearsal builds and verifies an Android App Bundle with a disposable key and disables submission. A standard run requires your existing signing setup. MiniShip runs the project checks, copies the source and dependencies once, builds a preview, exercises every journey, and only then builds the release from that same copy. Native prebuild, target, signing and build numbers may differ between the preview and release. Test the signed build on a device before a public rollout.
+
+The report includes a private release-note draft from Git since the last comparable MiniShip upload. It falls back to the latest commit when there is no usable starting point. An upload receipt does not establish public availability. Review the draft before using it.
+
+`ship` stops before uploading. Preview the destination with `miniship submit BUILD_ID`. The interactive upload action also previews first and requires typing the exact app ID. Use the separate submit command for internal-only Xcode uploads and nondefault tracks.
 
 ## Use with coding agents
 

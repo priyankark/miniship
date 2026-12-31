@@ -1,7 +1,7 @@
 import { readdirSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export async function workspace({ root, work, platform, install, prebuild, run, pkg }) {
+export async function stage({ root, work, platform, install, prebuild, run, pkg }) {
   const src = join(work, 'source')
   mkdirSync(src, { recursive: true })
   const skip = [
@@ -87,6 +87,12 @@ export async function workspace({ root, work, platform, install, prebuild, run, 
     if (!cmd) throw Error('Install dependencies in the project or provide a lockfile.')
     await run(cmd, args, { cwd: src, env: { NODE_ENV: 'development' } })
   }
+  return src
+}
+export async function workspace(options) {
+  const { platform, run } = options
+  const src = await stage(options)
+  const has = (name) => existsSync(join(src, name))
   if (!has(platform)) {
     if (!has('node_modules/.bin/expo'))
       throw Error('Missing ' + platform + ' native directory and Expo CLI.')

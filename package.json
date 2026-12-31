@@ -1,6 +1,6 @@
 {
   "name": "miniship",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local iOS and Android builds and store uploads for React Native and Expo",
   "type": "module",
   "engines": {
@@ -22,7 +22,10 @@
   },
   "private": true,
   "dependencies": {
-    "@googleapis/androidpublisher": "42.5.0"
+    "@googleapis/androidpublisher": "42.5.0",
+    "@priyankark/rusty-robot": "0.1.2",
+    "pixelmatch": "7.1.0",
+    "pngjs": "7.0.0"
   },
   "devDependencies": {
     "prettier": "3.10.3"

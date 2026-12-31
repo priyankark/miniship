@@ -8,6 +8,15 @@ import { ios } from './ios.js'
 
 export async function build(p, platform, options) {
   const spec = plan(p, platform, options)
+  if (options.rehearse) {
+    assert(
+      platform === 'android' && spec.format === 'aab' && spec.store,
+      'Rehearsal requires an Android store profile.',
+    )
+    spec.preview = true
+    spec.store = false
+    spec.auto = false
+  }
   const { name, format, store } = spec
   const id =
     new Date().toISOString().replace(/\D/g, '').slice(0, 14) +
@@ -23,6 +32,7 @@ export async function build(p, platform, options) {
     id,
     platform,
     profile: name,
+    rehearsal: !!options.rehearse,
     format,
     store,
     started: new Date().toISOString(),
@@ -54,6 +64,7 @@ export async function build(p, platform, options) {
     )
     const cwd = await workspace({
       ...p,
+      root: options.snapshot || p.root,
       work,
       platform,
       run,

@@ -4,14 +4,14 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { assert, digest, json, one, runner, save, inspect } from './core.js'
 import { sdkTools } from './android.js'
 
-async function apple(file, id, dir, run) {
+async function apple(file, id, dir, run, exercise, serial) {
   const devices = JSON.parse(
     await run('xcrun', ['simctl', 'list', 'devices', 'booted', '-j'], { capture: true }),
   ).devices
   const target = one(
     Object.entries(devices)
       .filter(([k]) => k.includes('.iOS-'))
-      .flatMap(([, v]) => v.map((x) => x.udid)),
+      .flatMap(([, v]) => v.map((x) => x.udid).filter((id) => !serial || serial === id)),
     'booted iOS simulator',
   )
   const sim = (op, ...args) =>
@@ -47,7 +47,8 @@ async function apple(file, id, dir, run) {
       const output = await sim('launch', id)
       const pid = Number(output.match(/:\s*(\d+)\s*$/)?.[1])
       assert(pid > 1, 'Simulator did not return a process ID.')
-      await wait(8000)
+      if (exercise) await exercise({ target, platform: 'ios', id })
+      else await wait(8000)
       const running = await sim('spawn', 'launchctl', 'list')
       assert(
         running.split('\n').some((line) => line.startsWith(pid + '\t') && line.includes(id)),
@@ -60,7 +61,7 @@ async function apple(file, id, dir, run) {
     fs.rmSync(scratch, { recursive: true, force: true })
   }
 }
-async function android(file, id, serial, run) {
+async function android(file, id, serial, run, exercise) {
   assert(
     /^emulator-\d+$/.test(serial || ''),
     'Choose an emulator with --serial emulator-5554 (see adb devices).',
@@ -84,23 +85,29 @@ async function android(file, id, serial, run) {
   try {
     const start = await adb('shell', 'am', 'start', '-W', '-n', id + '/' + activity)
     assert(start.includes('Status: ok'), 'Android activity failed to launch.')
-    await wait(8000)
+    if (exercise) await exercise({ target: serial, platform: 'android', id })
+    else await wait(8000)
     assert(await adb('shell', 'pidof', id), 'App exited during launch. Check logcat.')
   } finally {
     await adb('uninstall', id)
   }
 }
-export async function smoke(p, id, options) {
+export async function withPreview(p, id, options, exercise) {
   assert(/^[\w-]+$/.test(id || ''), 'Provide a build ID from miniship list.')
   const dir = join(p.runs, id)
   const b = json(join(dir, 'build.json'))
   assert(b.status === 'built' && ['app', 'apk'].includes(b.format), 'Use a simulator or APK build.')
   assert(/^[\w.-]+$/.test(b.appId), 'Invalid app identifier.')
+  assert(/^[\w.-]+$/.test(b.artifact), 'Invalid artifact filename.')
   const file = join(dir, b.artifact)
   assert((await digest(file)) === b.sha256, 'Artifact checksum mismatch.')
-  const run = runner()
-  if (b.format === 'app') await apple(file, b.appId, dir, run)
-  else await android(file, b.appId, options.serial, run)
+  const run = runner(undefined, {}, options.report)
+  if (b.format === 'app') await apple(file, b.appId, dir, run, exercise, options.serial)
+  else await android(file, b.appId, options.serial, run, exercise)
+  return { b, dir }
+}
+export async function smoke(p, id, options) {
+  const { b, dir } = await withPreview(p, id, options)
   save(join(dir, 'smoke.json'), {
     id,
     appId: b.appId,
