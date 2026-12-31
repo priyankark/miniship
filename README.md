@@ -6,7 +6,7 @@ Build and sign React Native and Expo apps on your Mac. Launch a preview on a sim
 
 | Target | Local preview | Distribution |
 | --- | --- | --- |
-| iOS | Simulator app ZIP | Xcode archive and signed IPA |
+| iOS | Simulator app ZIP | Signed IPA or internal TestFlight archive |
 | Android | APK signed with a disposable key | APK or signed Android App Bundle |
 
 MiniShip runs Xcode, CocoaPods, the app's Gradle wrapper and the project-local Expo CLI. Builds work without an EAS account. MiniShip can read common settings from an existing `eas.json`. Each build runs in a temporary copy of your app.
@@ -91,7 +91,7 @@ For Play uploads, configure `android.serviceAccount` with the path to a Google P
 
 Set `ios.teamId` and optionally `ios.scheme`. Configure automatic signing for the target in Xcode. Have the appropriate development and distribution signing identities with private keys and provisioning profiles available. If moving existing Apple credentials from EAS, import the certificate and private key into Keychain and install the corresponding profiles. MiniShip does not import certificates or modify your login keychain.
 
-By default, Xcode uses local signing resources. Adding `--allow-provisioning` lets Xcode use the signed-in account to manage signing resources with Apple. The archive export always uses a local destination. For uploads, provide the team App Store Connect API key's `ios.keyId`, `ios.issuerId` and `ios.keyPath` pointing to the private .p8 file. Xcode's `altool` handles the upload.
+By default, Xcode uses local signing resources. Adding `--allow-provisioning` lets Xcode use the signed-in account to manage signing resources with Apple. A standard build exports a local IPA. To upload that IPA, provide the team App Store Connect API key's `ios.keyId`, `ios.issuerId` and `ios.keyPath` pointing to the private .p8 file. Xcode's `altool` handles the upload.
 
 Paths in the private config may be absolute or relative to the config directory. Use absolute paths instead of `~`. A minimal example follows.
 
@@ -112,6 +112,24 @@ Paths in the private config may be absolute or relative to the config directory.
   }
 }
 ```
+
+### Internal TestFlight with an Xcode account
+
+For a team-only test, configure `ios.teamId`, sign in to Xcode and use a store profile for a physical device. This path uses the signed-in account for upload. You can leave the API key fields empty. You need a valid development signing setup and permission to distribute for this team. Xcode can use [cloud-managed distribution certificates](https://developer.apple.com/help/account/certificates/cloud-managed-certificates).
+
+```sh
+miniship plan ios --testflight-internal --number 74
+miniship build ios --testflight-internal --number 74
+miniship submit BUILD_ID
+```
+
+The build produces a signed, zipped Xcode archive. The offline preview shows the destination and checksum. After checking them, authorize Xcode to manage signing resources and upload the build.
+
+```sh
+miniship submit BUILD_ID --allow-provisioning --confirm com.example.app
+```
+
+MiniShip verifies the archive signature, team, app ID and versions again, then sets `testFlightInternalTestingOnly` during upload. [Apple limits this build to internal testers](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/). Check processing and any automatic group distribution in App Store Connect. To ship publicly, make a separate standard build with a new number.
 
 ## Build and submit
 

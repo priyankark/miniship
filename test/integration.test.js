@@ -248,3 +248,96 @@ test(
     assert.deepEqual(JSON.parse(cli('list', '--json')), results)
   },
 )
+
+test('internal TestFlight requires a device store build', (t) => {
+  const { cli, root } = fixture(t)
+  const flag = '--testflight-internal'
+  const [spec] = JSON.parse(cli('plan', 'ios', flag, '--json'))
+  assert.equal(spec.format, 'xcarchive.zip')
+  assert.equal(spec.store, true)
+  for (const platform of ['android', 'all']) assert.throws(() => cli('build', platform, flag))
+  assert.throws(() => cli('plan', 'ios', flag, '--preview'))
+  for (const ios of [{ simulator: true }, { distribution: 'internal' }]) {
+    save(join(root, 'eas.json'), { build: { production: { ios } } })
+    assert.throws(() => cli('plan', 'ios', flag))
+  }
+})
+
+test(
+  'Xcode uploads only the verified archive for internal testing after confirmation',
+  { skip: process.platform !== 'darwin' },
+  (t) => {
+    const { cli, root, app, dir, env } = fixture(t)
+    mkdir(join(root, 'node_modules'))
+    mkdir(join(root, 'ios', 'Example.xcodeproj'))
+    const id = 'com.example.app'
+    const teamId = 'ABC1234567'
+    save(join(app, 'config.json'), { ios: { teamId, appId: id } })
+    env.PATH = dir + ':' + env.PATH
+    env.PLIST = join(dir, 'options.json')
+    fs.writeFileSync(join(dir, 'codesign'), '#!/bin/sh\necho TeamIdentifier=ABC1234567\n', {
+      mode: 0o700,
+    })
+    fs.writeFileSync(
+      join(dir, 'xcodebuild'),
+      [
+        '#!/bin/sh',
+        'set -eu',
+        'if [ "$1" = -exportArchive ]; then',
+        '  if [ -n "${MOCK_ACCOUNT_ERROR:-}" ]; then echo "error: exportArchive Failed to Use Accounts" >&2; exit 70; fi',
+        '  test "$8" = -allowProvisioningUpdates',
+        '  test -d "$3/Products/Applications/Example.app"',
+        '  plutil -convert json -o "$PLIST" "$7"',
+        '  exit 0',
+        'fi',
+        'while [ "$1" != "-archivePath" ]; do shift; done',
+        'app="$2/Products/Applications/Example.app"',
+        'mkdir -p "$app"',
+        'plutil -create xml1 "$app/Info.plist"',
+        'plutil -insert CFBundleIdentifier -string com.example.app "$app/Info.plist"',
+        'plutil -insert CFBundleVersion -string 7 "$app/Info.plist"',
+        'plutil -insert CFBundleShortVersionString -string 1.1 "$app/Info.plist"',
+      ].join('\n'),
+      { mode: 0o700 },
+    )
+    const [b] = JSON.parse(cli('build', 'ios', '--testflight-internal', '--json'))
+    assert.equal(b.version, '1.1')
+    assert.equal(b.format, 'xcarchive.zip')
+    assert.match(cli('submit', b.id), /internal only/)
+    const confirm = ['submit', b.id, '--allow-provisioning', '--confirm']
+    assert.throws(() => cli(...confirm, 'com.other'))
+    assert.throws(() => cli(...confirm, id, '--track', 'internal'))
+    assert.throws(() => cli('submit', b.id, '--confirm', id))
+    save(join(app, 'config.json'), { ios: { teamId: 'DEF1234567', appId: id } })
+    assert.throws(() => cli(...confirm, id))
+    save(join(app, 'config.json'), { ios: { teamId, appId: id } })
+    assert(!fs.existsSync(env.PLIST))
+    cli(...confirm, id)
+    assert.deepEqual(json(env.PLIST), {
+      method: 'app-store-connect',
+      teamID: teamId,
+      signingStyle: 'automatic',
+      destination: 'upload',
+      manageAppVersionAndBuildNumber: false,
+      uploadSymbols: true,
+      testFlightInternalTestingOnly: true,
+    })
+    assert.throws(() => cli(...confirm, id))
+    assert.equal(json(join(app, 'runs', b.id, 'submission.json')).result, 'uploaded')
+    const [other] = JSON.parse(cli('build', 'ios', '--testflight-internal', '--json'))
+    env.MOCK_ACCOUNT_ERROR = 'yes'
+    assert.throws(
+      () => cli('submit', other.id, '--allow-provisioning', '--confirm', id),
+      /Apple Accounts/,
+    )
+    assert.equal(
+      json(join(app, 'runs', other.id, 'submission.json')).result,
+      'check store before retry',
+    )
+    delete env.MOCK_ACCOUNT_ERROR
+    assert.throws(
+      () => cli('submit', other.id, '--allow-provisioning', '--confirm', id),
+      /submission record/,
+    )
+  },
+)

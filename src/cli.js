@@ -16,6 +16,7 @@ const help =
     'miniship init                         Create private config outside the app',
     'miniship plan ios|android|all         Preview profile settings without building',
     'miniship build ios|android|all        Build a Release artifact locally',
+    '  --testflight-internal               Build an iOS archive for internal TestFlight upload',
     '  --preview                           Simulator ZIP or temporary-key APK',
     '  --profile NAME                      eas.json build profile (default production)',
     '  --number N                          Set and seed the local build number',
@@ -146,6 +147,7 @@ function buildRecord(p, id) {
     format: b.format,
     store: b.store,
     appId: b.appId ?? null,
+    version: b.version ?? null,
     number: b.number ?? null,
     sha256: b.sha256 ?? null,
     artifact: b.artifact ? join(dir, b.artifact) : null,
@@ -173,6 +175,7 @@ async function main() {
       install: flag,
       prebuild: flag,
       'allow-provisioning': flag,
+      'testflight-internal': flag,
       'new-app': flag,
       confirm: str,
       track: str,
@@ -186,9 +189,18 @@ async function main() {
     init: [],
     list: ['json'],
     smoke: ['serial'],
-    plan: ['json', 'profile', 'preview', 'number', 'prebuild'],
-    build: ['json', 'preview', 'profile', 'number', 'install', 'prebuild', 'allow-provisioning'],
-    submit: ['confirm', 'track', 'production', 'draft'],
+    plan: ['testflight-internal', 'json', 'profile', 'preview', 'number', 'prebuild'],
+    build: [
+      'testflight-internal',
+      'json',
+      'preview',
+      'profile',
+      'number',
+      'install',
+      'prebuild',
+      'allow-provisioning',
+    ],
+    submit: ['allow-provisioning', 'confirm', 'track', 'production', 'draft'],
     keygen: ['new-app'],
   }
   assert(Object.hasOwn(valid, cmd), 'Unknown command. Run miniship --help.')
@@ -198,6 +210,7 @@ async function main() {
   )
   for (const k of Object.keys(o))
     assert(k === 'project' || valid[cmd].includes(k), 'Invalid flag for ' + cmd + ': --' + k)
+  assert(!o['testflight-internal'] || arg === 'ios', '--testflight-internal requires ios.')
   const root = resolve(o.project || '.')
   if (cmd === 'doctor')
     return doctor(!o.project && !fs.existsSync(join(root, 'package.json')) ? null : project(root))
@@ -253,6 +266,7 @@ async function main() {
         '·',
         spec.store ? 'store' : 'local or internal',
       )
+      if (spec.format === 'xcarchive.zip') console.log('  Internal TestFlight only')
       if (spec.format === 'ipa') console.log('  Xcode export', spec.method)
       console.log('  Profile and private variables:', Object.keys(spec.env).join(', ') || 'none')
     }

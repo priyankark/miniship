@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { exportOptions, verifyArchive } from './ios.js'
 import { join, resolve, basename } from 'node:path'
 import { assert, digest, json, save, runner } from './core.js'
 
@@ -41,15 +42,26 @@ export async function publishPlay(edits, file, release) {
 
 export function destination(build, options) {
   assert(
-    build.status === 'built' && build.store && ['ipa', 'aab'].includes(build.format),
+    build.status === 'built' &&
+      build.store &&
+      ['ipa', 'aab', 'xcarchive.zip'].includes(build.format),
     'Only successful store builds can be submitted.',
   )
   assert(build.appId && build.number && build.sha256, 'Incomplete release manifest.')
-  if (build.format === 'ipa') {
+  const internal = build.format === 'xcarchive.zip'
+  assert(
+    !options['allow-provisioning'] || internal,
+    'Provisioning during submit requires an internal TestFlight archive.',
+  )
+  if (internal || build.format === 'ipa') {
     assert(
       !options.track && !options.draft && !options.production,
       'Play options do not apply to iOS.',
     )
+    if (internal) {
+      assert(build.platform === 'ios', 'Expected an iOS archive.')
+      return { destination: 'TestFlight (internal only)' }
+    }
     return { destination: 'App Store Connect' }
   }
   const track = options.track ?? 'internal'
@@ -66,7 +78,7 @@ export async function submit(p, id, options) {
   const dir = join(p.runs, id)
   const build = json(join(dir, 'build.json'))
   const target = destination(build, options)
-  const { appId, number, sha256, artifact, platform } = build
+  const { appId, version, number, sha256, artifact, platform } = build
   assert(
     artifact === basename(artifact) && artifact.endsWith('.' + build.format),
     'Invalid artifact filename.',
@@ -77,6 +89,12 @@ export async function submit(p, id, options) {
   const expected =
     settings.appId || p.app[platform]?.[platform === 'ios' ? 'bundleIdentifier' : 'package']
   assert(!expected || appId === expected, 'Build does not match configured app ID.')
+  const internal = build.format === 'xcarchive.zip'
+  if (internal)
+    assert(
+      /^[A-Z0-9]{10}$/.test(build.team || '') && build.team === settings.teamId,
+      'Check configured Apple team.',
+    )
   const receipt = join(dir, 'submission.json')
   assert(
     !fs.existsSync(receipt),
@@ -87,19 +105,66 @@ export async function submit(p, id, options) {
     target.track || '',
     target.status || 'upload only',
     appId,
+    ...(version ? [version] : []),
     'build',
     number,
     '\nSHA-256',
     sha256,
   )
   if (options.confirm === undefined) {
-    console.log('Preview only. Repeat with --confirm ' + appId + ' to upload.')
+    console.log(
+      'Preview only. Repeat with --confirm ' +
+        appId +
+        (internal ? ' --allow-provisioning' : '') +
+        ' to upload.',
+    )
     return
   }
   assert(options.confirm === appId, '--confirm must exactly match the built app ID.')
-  const release = { ...target, appId, number, sha256, started: new Date().toISOString() }
+  const release = { ...target, appId, version, number, sha256, started: new Date().toISOString() }
   let publish
-  if (build.format === 'ipa') {
+  if (internal) {
+    assert(
+      options['allow-provisioning'],
+      'Xcode upload requires --allow-provisioning for the signed-in account.',
+    )
+    publish = async () => {
+      const work = fs.mkdtempSync(join(dir, 'upload-'))
+      const run = runner(join(dir, 'upload.log'))
+      try {
+        const zip = join(work, 'archive.zip')
+        fs.copyFileSync(file, zip)
+        assert((await digest(zip)) === sha256, 'Archive changed before upload.')
+        await run('ditto', ['-x', '-k', zip, work])
+        const archive = join(work, 'app.xcarchive')
+        const data = await verifyArchive(archive, build.team, appId, number, run)
+        assert(data.version === build.version, 'Unexpected archive version.')
+        const plist = join(work, 'ExportOptions.plist')
+        save(plist, {
+          ...exportOptions(build.team, 'app-store-connect'),
+          destination: 'upload',
+          testFlightInternalTestingOnly: true,
+        })
+        await run('plutil', ['-convert', 'xml1', plist])
+        await run(
+          'xcodebuild',
+          [
+            '-exportArchive',
+            '-archivePath',
+            archive,
+            '-exportPath',
+            join(work, 'export'),
+            '-exportOptionsPlist',
+            plist,
+            '-allowProvisioningUpdates',
+          ],
+          { cwd: work, label: 'Upload to internal TestFlight via Xcode' },
+        )
+      } finally {
+        fs.rmSync(work, { recursive: true, force: true })
+      }
+    }
+  } else if (build.format === 'ipa') {
     const { keyId, issuerId, keyPath } = settings
     assert(
       keyId && issuerId && keyPath && fs.existsSync(resolve(p.dir, keyPath)),
@@ -137,13 +202,20 @@ export async function submit(p, id, options) {
     const { edits } = androidpublisher({ version: 'v3', auth: client })
     publish = () => publishPlay(edits, file, release)
   }
-  save(receipt, { ...release, result: 'pending' })
+  fs.writeFileSync(receipt, JSON.stringify({ ...release, result: 'pending' }), {
+    flag: 'wx',
+    mode: 0o600,
+  })
   try {
     await publish()
     save(receipt, { ...release, result: 'uploaded', finished: new Date().toISOString() })
     console.log('Upload accepted. Check processing and review status in the store console.')
   } catch (error) {
     save(receipt, { ...release, result: 'check store before retry' })
-    throw Error(error.message + '\nVerify store status before retrying. See ' + receipt)
+    const hint =
+      internal && error.message.includes('Failed to Use Accounts')
+        ? '\nCheck Xcode → Settings → Apple Accounts for a signed-in account with access to this team.'
+        : ''
+    throw Error(error.message + hint + '\nVerify store status before retrying. See ' + receipt)
   }
 }

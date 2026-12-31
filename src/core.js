@@ -96,6 +96,11 @@ export function plan(p, platform, o = {}) {
     'Unsupported Android build type.',
   )
   const internal = cfg.distribution === 'internal'
+  const flight = o['testflight-internal']
+  assert(
+    !flight || (platform === 'ios' && !internal && !simulator),
+    'Internal TestFlight requires a device iOS store profile without --preview.',
+  )
   const format =
     platform === 'android'
       ? preview || cfg.buildType === 'apk' || (!cfg.buildType && internal)
@@ -103,7 +108,9 @@ export function plan(p, platform, o = {}) {
         : 'aab'
       : simulator
         ? 'app'
-        : 'ipa'
+        : flight
+          ? 'xcarchive.zip'
+          : 'ipa'
   const unsupported = [
     'developmentClient',
     'config',
@@ -144,7 +151,7 @@ export function plan(p, platform, o = {}) {
     preview,
     scheme: native.scheme || p.settings.ios?.scheme,
     method: internal ? 'release-testing' : 'app-store-connect',
-    store: !internal && !preview && ['aab', 'ipa'].includes(format),
+    store: !internal && !preview && ['aab', 'ipa', 'xcarchive.zip'].includes(format),
   }
 }
 export function numberFor(dir, platform, value, auto) {

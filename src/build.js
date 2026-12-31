@@ -40,7 +40,7 @@ export async function build(p, platform, options) {
     if (platform === 'android') {
       sdkTools()
       key = await androidKey(p, spec, work, run)
-    } else if (format === 'ipa') {
+    } else if (format !== 'app') {
       assert(
         /^[A-Z0-9]{10}$/.test(p.settings.ios?.teamId || ''),
         'Set ios.teamId in ' + p.config + ' or use --preview.',

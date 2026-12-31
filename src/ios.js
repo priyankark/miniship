@@ -42,6 +42,25 @@ function metadata(app, plan, number) {
   assert(!number || String(number) === actual, 'Xcode ignored CFBundleVersion override.')
   return { appId, number: actual }
 }
+export async function verifyArchive(archive, team, expected, number, run) {
+  const products = join(archive, 'Products', 'Applications')
+  const app = join(
+    products,
+    one(
+      fs.readdirSync(products).filter((x) => x.endsWith('.app')),
+      'archived app',
+    ),
+  )
+  const data = metadata(app, { expected }, number)
+  const version = readPlist(join(app, 'Info.plist'), 'CFBundleShortVersionString')
+  assert(version, 'Missing iOS marketing version.')
+  await run('codesign', ['--verify', '--deep', '--strict', app], {
+    label: 'Verify archive signature',
+  })
+  const details = inspect('sh', ['-c', 'codesign -dvvv "$1" 2>&1', 'sh', app])
+  assert(details?.split('\n').includes('TeamIdentifier=' + team), 'Unexpected archive team.')
+  return { ...data, version, team }
+}
 export async function ios({ p, plan, cwd, run, out, work, number, provision }) {
   const sim = plan.format === 'app'
   const entries = fs.readdirSync(cwd)
@@ -121,6 +140,15 @@ export async function ios({ p, plan, cwd, run, out, work, number, provision }) {
     [...args, ...auth, 'DEVELOPMENT_TEAM=' + team, '-archivePath', archive, 'archive'],
     { cwd, label: 'Archive iOS device Release' },
   )
+  if (plan.format === 'xcarchive.zip') {
+    const data = await verifyArchive(archive, team, plan.expected, number, run)
+    const artifact = 'app.xcarchive.zip'
+    await run('ditto', ['-c', '-k', '--keepParent', archive, join(out, artifact)], {
+      label: 'Package TestFlight archive',
+    })
+    fs.rmSync(archive, { recursive: true })
+    return { ...data, artifact }
+  }
   const options = join(work, 'ExportOptions.plist')
   save(options, exportOptions(team, plan.method))
   await run('plutil', ['-convert', 'xml1', options])
